@@ -7,8 +7,9 @@ never a shell string, and search text is reduced to plain words.
 
 import json
 import re
-import shutil
+import os
 import subprocess
+import tempfile
 
 from . import repo, secrets
 
@@ -25,7 +26,20 @@ class GhError(Exception):
 
 
 def available():
-    return shutil.which("gh") is not None
+    return repo.tool("gh")[0] is not None
+
+
+def missing_reason():
+    """Why gh cannot be run: not installed, or found only inside the repository (so it is not run)."""
+    return repo.tool("gh")[1] or "gh is not installed."
+
+
+def _neutral_folder():
+    """A folder outside the repository for gh to start in, when --repo names the repository so gh needs none."""
+    for folder in (tempfile.gettempdir(), os.path.expanduser("~")):
+        if folder and os.path.isdir(folder) and not repo.tool_avoids(folder):
+            return folder
+    return None
 
 
 def run(args, timeout=GH_TIMEOUT):
@@ -34,11 +48,14 @@ def run(args, timeout=GH_TIMEOUT):
         raise GhError("leadsman only reads from GitHub; 'gh %s' is not allowed." % " ".join(args[:2]))
     if any(a in ("--web", "-w") for a in args):
         raise GhError("leadsman does not open a browser.")
-    if not available():
-        raise GhError("gh is not installed.")
+    gh = repo.tool("gh")[0]
+    if gh is None:
+        raise GhError(missing_reason())
+    # Run by absolute path, and outside the repository when gh does not need it to find the GitHub repository.
+    cwd = _neutral_folder() if "--repo" in args else None
     try:
-        res = subprocess.run(["gh"] + list(args), env=repo.child_env(GH_ENV, GH_PROMPT_DISABLED="1",
-                                                                     GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1"),
+        res = subprocess.run([gh] + list(args), cwd=cwd, env=repo.child_env(GH_ENV, GH_PROMPT_DISABLED="1",
+                                                                           GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1"),
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              universal_newlines=True, timeout=timeout, errors="replace")
     except subprocess.TimeoutExpired:

@@ -14,6 +14,23 @@
   the range from 2.1.323 and earlier versions down to 2.1.76 ignore the field).
 - A `claude plugin eval` suite in `evals/` at the repository root.
 
+Security:
+
+- `git` and `gh` are found on PATH alone and run by absolute path. The current folder, relative PATH entries and
+  folders inside the repository are skipped, so a `git.exe` or `gh.exe` committed to a repository never runs on
+  Windows; a tool found only there is refused, and `doctor` says why. `gh` starts outside the repository when
+  `--repo` names it.
+- A tracked symlink found by its name is followed only to a tracked file, so an ignored `.env` or key file behind it
+  is never shown.
+- Private keys: SSH2 and PuTTY key files are detected like PEM ones (one shared detector), and their pasted blocks are
+  masked. A placeholder word such as "example" in or after a key block no longer turns its masking off, and a block
+  without an END line is hidden up to where its key lines stop instead of to the end of the text.
+- The report masks each field after every cut and each report entry on its own, so a mask can no longer span fields,
+  hide the checks table or un-fence model-written text. Newlines and control characters go before masking.
+- `cfgtool` prints config notes and errors with control characters as spaces and unmapped status names as JSON, and a
+  `status_map` error quotes the name, so config or tracker text cannot forge output lines.
+- Looking for secrets in a ticket is linear and keeps at most 256 values; `issue` cuts the issue before the scan.
+
 ## 0.1.0 (2026-11-25)
 
 First release.

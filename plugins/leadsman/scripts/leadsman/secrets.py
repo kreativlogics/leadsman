@@ -12,13 +12,23 @@ import re
 HIGH = "high"
 GENERIC = "generic"
 
+# The lines a key block may hold after its header: base64 (or armor checksum) words, and armor or PuTTY "Name: value"
+# lines. Each step needs whitespace before a word, and a word holds none, so matching stays linear.
+_ARMOR_HEADER = r"(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|Subject):[^\n]*"
+_ARMOR_RUN = r"(?:\s+(?:%s|[A-Za-z0-9+/=]+))*" % _ARMOR_HEADER
+_PUTTY_RUN = r"(?:\r?\n(?:[A-Za-z][A-Za-z0-9-]*:[^\n]*|[A-Za-z0-9+/=]+))*"
+
 # (id, label, regex, confidence, group index holding the value, min entropy)
 _PATTERNS = [
+    # A key block: the header, the run of key lines after it, and the END line when there is one. A cut or partial
+    # paste without an END line is hidden up to where its key lines stop, never to the end of the text.
     ("private-key", "private key block",
-     # The whole block up to its END line, or to the end of the text when the END line is missing (a cut or partial
-     # paste), so the key body is hidden too. A single match takes the rest of the text, so this stays linear.
-     r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----"
-     r"(?:[\s\S]*?-----END [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----|[\s\S]*)", HIGH, 0, 0.0),
+     r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----" + _ARMOR_RUN
+     + r"(?:\s*-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)?", HIGH, 0, 0.0),
+    ("ssh2-private-key", "private key block",
+     r"---- BEGIN SSH2 [A-Z0-9 ]{0,40}PRIVATE KEY ----" + _ARMOR_RUN
+     + r"(?:\s*---- END SSH2 [A-Z0-9 ]{0,40}PRIVATE KEY ----)?", HIGH, 0, 0.0),
+    ("putty-private-key", "private key block", r"PuTTY-User-Key-File-\d{1,2}:[^\n]*" + _PUTTY_RUN, HIGH, 0, 0.0),
     ("aws-access-key-id", "AWS access key ID", r"\b((?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16})\b", HIGH, 1, 3.0),
     ("aws-secret-key", "AWS secret access key",
      r"(?i)aws_?secret_?access_?key[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9/+=]{40})\b", HIGH, 1, 3.5),
@@ -57,6 +67,12 @@ _PLACEHOLDER_WORDS = (
     "secret123", "password", "passw0rd", "12345678", "abcdefgh", "test", "demo", "mock",
 )
 _HIGH_PLACEHOLDER_WORDS = ("example", "sample", "dummy", "placeholder", "redacted", "fake", "xxxxxxxx")
+# A key block counts as a placeholder only when its body is exactly one of these (whitespace removed, lower case):
+# a word such as "example" elsewhere in the block, or after it, never turns its masking off.
+_KEY_BLOCKS = ("private-key", "ssh2-private-key", "putty-private-key")
+_KEY_PLACEHOLDER_BODIES = frozenset(("", "...", "\u2026", "xxx", "xxxx", "<key>", "<privatekey>", "[redacted]"))
+_KEY_MARK = re.compile(r"-{4,5} ?(?:BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}"
+                       r"|PuTTY-User-Key-File-\d{1,2}:[^\n]*")
 _REFERENCE_PREFIXES = ("$", "process.env", "os.environ", "env(", "getenv", "env.", "secrets.", "vars.", "%")
 
 
@@ -68,6 +84,13 @@ def entropy(value):
         counts[ch] = counts.get(ch, 0) + 1
     n = float(len(value))
     return -sum((c / n) * math.log(c / n, 2) for c in counts.values())
+
+
+def _skipped(pid, value, confidence, min_entropy):
+    """True when a pattern match is not a secret: a placeholder, or too little randomness."""
+    if pid in _KEY_BLOCKS:
+        return "".join(_KEY_MARK.sub("", value).split()).lower() in _KEY_PLACEHOLDER_BODIES
+    return _looks_placeholder(value, confidence) or bool(min_entropy and entropy(value) < min_entropy)
 
 
 def _looks_placeholder(value, confidence):
@@ -107,9 +130,7 @@ def scan_text(text, high_only=False, first_line=1):
                 continue
             for m in rx.finditer(line):
                 value = m.group(grp)
-                if _looks_placeholder(value, conf):
-                    continue
-                if min_ent and entropy(value) < min_ent:
+                if _skipped(pid, value, conf, min_ent):
                     continue
                 key = (offset, m.start(grp))
                 if key in seen:
@@ -119,28 +140,32 @@ def scan_text(text, high_only=False, first_line=1):
     return hits
 
 
+MAX_VALUES = 256
+
+
 def found_values(text, everywhere=False):
-    """The secret values in text. Never printed or stored.
+    """The secret values in text, at most MAX_VALUES of them. Never printed or stored.
 
     everywhere=True keeps only values safe to hide in all later output (see remember). A generic match (a URL
     password, an assigned value) then counts only with 8+ characters, a letter and a digit: ticket text could
     otherwise name an ordinary word such as "unverified" and hide it from every report. Such a value is still masked
     where its pattern matches, and still kept out of search words.
     """
-    values = []
+    values = {}  # a dict keeps the order found and makes each "seen?" test constant time
     text = text or ""
     # Each line, then the whole text: a value can sit on the line after its name (YAML `password:` then the value).
     for part in text.split("\n") + [text]:
         for pid, label, rx, conf, grp, min_ent in PATTERNS:
             for m in rx.finditer(part):
                 value = m.group(grp)
-                if _looks_placeholder(value, conf) or (min_ent and entropy(value) < min_ent):
+                if _skipped(pid, value, conf, min_ent):
                     continue
                 if everywhere and conf != HIGH and not _secret_shaped(value):
                     continue
-                if value not in values:
-                    values.append(value)
-    return values
+                values[value] = True
+                if len(values) >= MAX_VALUES:
+                    return list(values)
+    return list(values)
 
 
 def _secret_shaped(value):
@@ -178,7 +203,7 @@ def mask(text):
     for pid, label, rx, conf, grp, min_ent in PATTERNS:
         for m in rx.finditer(text):
             value = m.group(grp)
-            if _looks_placeholder(value, conf) or (min_ent and entropy(value) < min_ent):
+            if _skipped(pid, value, conf, min_ent):
                 continue
             spans.append((m.start(grp), m.end(grp), label, conf == HIGH))
     for value in _KNOWN:
@@ -207,12 +232,25 @@ def mask(text):
     return "".join(out)
 
 
-_KEY_HEADER = re.compile(r"-----BEGIN [A-Z ]{0,30}PRIVATE KEY")
+# The one key-file detector: PEM and OpenSSH, SSH2 (RFC 4716) and PuTTY headers. Written in the syntax Python and
+# POSIX extended regular expressions share, so `git grep -E` finds the same files (probe._key_files).
+KEY_HEADER = r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY|---- BEGIN SSH2 [A-Z0-9 ]{0,40}PRIVATE KEY|PuTTY-User-Key-File-"
+_KEY_HEADER = re.compile(KEY_HEADER)
 
 
 def holds_private_key(text):
     """True when text holds a private key header: none of its lines may be shown, as the key body matches no pattern."""
     return bool(text) and bool(_KEY_HEADER.search(text))
+
+
+# Control characters, newline included: one line of terminal output must stay one line, and escape codes could
+# redraw the terminal.
+_CONTROL_ALL = re.compile("[\x00-\x1f\x7f-\x9f]")
+
+
+def printable(text):
+    """text as one line for the terminal: each control character (newline, CR, ESC and the rest) becomes a space."""
+    return _CONTROL_ALL.sub(" ", text if isinstance(text, str) else str(text))
 
 
 def mask_tree(obj):

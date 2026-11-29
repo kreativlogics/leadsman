@@ -185,9 +185,14 @@ def _quote_found(quote, lines):
     return False
 
 
+def masked_cut(value, limit):
+    """Masked, cut, then masked again: a secret cut first would print in part, and a cut can change what matches."""
+    return secrets.mask(secrets.mask(value)[:limit])
+
+
 def _text(value, limit=MAX_TEXT):
-    """Masked, then cut: a secret cut first would no longer match its pattern and print in part."""
-    return secrets.mask(value)[:limit] if isinstance(value, str) else ""
+    """Model-written text, masked around its cut (see masked_cut); not text gives ""."""
+    return masked_cut(value, limit) if isinstance(value, str) else ""
 
 
 def evaluate(findings, ctx, cfg_values, ticket_text=None):
@@ -400,13 +405,15 @@ def _code(text):
     Git allows newlines, "|" and backticks in file names; any of them would end the span or the row and let a file
     name add lines to the report.
     """
-    text = "".join(" " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in secrets.mask(text or ""))
+    # Control characters go first: masking then sees the text as the report shows it.
+    text = secrets.mask(secrets.printable(text or ""))
     return text.replace("`", "'").replace("|", "\\|")
 
 
 def _cell(text):
-    # Mask before escaping: an escaped "|" would stop a remembered secret from matching.
-    return secrets.mask(text or "").replace("|", "\\|").replace("\n", " ").strip()
+    # Newlines and control characters go before masking, so a value the mask let pass cannot turn into a key header
+    # afterwards; masking goes before escaping, as an escaped "|" would stop a remembered secret from matching.
+    return secrets.mask(secrets.printable(text or "")).replace("|", "\\|").strip()
 
 
 def render(result, ctx, findings, overlap_note=None, instruction_lines=None, ticket_text=None,
@@ -493,11 +500,24 @@ def render(result, ctx, findings, overlap_note=None, instruction_lines=None, tic
                     out.append("- line %s: %s" % (line.get("line"), _cell(_text(line.get("text"), 200))))
     out.append("")
     out.append("_leadsman never writes to your tracker. Copy what you need._")
-    return _CONTROL.sub(" ", secrets.mask("\n".join(out))) + "\n"
+    return "\n".join(_final(entry) for entry in out) + "\n"
+
+
+class _Fenced(str):
+    """A fenced block, masked and fenced already: masking it again could hide its fence."""
+
+
+def _final(entry):
+    """One report entry, masked on its own: a match never spans two entries, so it cannot hide banners or a fence."""
+    if isinstance(entry, _Fenced):
+        return str(entry)
+    return _CONTROL.sub(" ", secrets.mask(_CONTROL.sub(" ", entry)))
 
 
 def _fenced(text):
+    """text in a code fence longer than any run of backticks in it, chosen after masking (masking changes text)."""
+    text = secrets.mask(_CONTROL.sub(" ", text or "")).strip()
     fence = "```"
     while fence in text:
         fence += "`"
-    return "%s\n%s\n%s" % (fence, text.strip(), fence)
+    return _Fenced("%s\n%s\n%s" % (fence, text, fence))

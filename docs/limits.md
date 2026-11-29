@@ -47,4 +47,5 @@ These are tested as expected failures, so a change that fixes one shows up.
   letter and a digit; a shorter or letters-only one is masked where its pattern matches and kept out of searches,
   but could show if repeated elsewhere without its context.
   Lines of a tracked file that holds a private key header are never shown; a key whose header was removed is just
-  base64 and can show.
+  base64 and can show. A pasted key block without its END line is hidden up to where its key lines stop; plain
+  words right after it, up to the first punctuation mark, can be hidden with it.

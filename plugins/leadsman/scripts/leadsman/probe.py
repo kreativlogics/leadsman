@@ -98,7 +98,7 @@ KEY_LINE = "[hidden: line of a file holding a private key]"
 
 def _key_files(root):
     """Tracked files holding a private key header, or False when git failed (so every line is hidden)."""
-    code, out = repo.run_git(["grep", "-z", "-l", "-I", "-E", "--full-name", "-e", "-----BEGIN [A-Z ]*PRIVATE KEY",
+    code, out = repo.run_git(["grep", "-z", "-l", "-I", "-E", "--full-name", "-e", secrets.KEY_HEADER,
                               "--", "."], cwd=root)
     if code not in (0, 1):
         return False
@@ -174,8 +174,14 @@ def _named_file_lines(real_path):
 
 
 def _readable_lines(root, rel):
-    """The lines of a tracked file, or None when it can't be read or holds a private key (never shown)."""
+    """The lines of a tracked file, or None when it can't be read or holds a private key (never shown).
+
+    A tracked symlink is followed only to a file git tracks too: one pointing at an ignored .env or key file
+    must not show its first line.
+    """
     resolved = repo.safe_path(root, rel)
+    if resolved and not repo.is_tracked(root, resolved[1]):
+        resolved = None
     lines = _named_file_lines(resolved[0]) if resolved else None
     if lines and secrets.holds_private_key("\n".join(lines)):
         return None
