@@ -69,7 +69,7 @@ _PLACEHOLDER_WORDS = (
 _HIGH_PLACEHOLDER_WORDS = ("example", "sample", "dummy", "placeholder", "redacted", "fake", "xxxxxxxx")
 # A key block counts as a placeholder only when its body is exactly one of these (whitespace removed, lower case):
 # a word such as "example" elsewhere in the block, or after it, never turns its masking off.
-_KEY_BLOCKS = ("private-key", "ssh2-private-key", "putty-private-key")
+_KEY_BLOCKS = ("private-key", "ssh2-private-key", "putty-private-key")  # gitleaks:allow (block names, not a key)
 _KEY_PLACEHOLDER_BODIES = frozenset(("", "...", "\u2026", "xxx", "xxxx", "<key>", "<privatekey>", "[redacted]"))
 _KEY_MARK = re.compile(r"-{4,5} ?(?:BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}"
                        r"|PuTTY-User-Key-File-\d{1,2}:[^\n]*")

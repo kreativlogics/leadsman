@@ -159,7 +159,7 @@ class SymlinkToUntrackedFile(RepoCase):
 
     def test_symlink_to_ignored_file_not_shown(self):
         self.write(".gitignore", "config/master.key\n")
-        self.write("config/master.key", "0123456789abcdef0123456789abcdef\n")
+        self.write("config/master.key", "0123456789abcdef0123456789abcdef\n")  # gitleaks:allow (fake test value)
         os.makedirs(os.path.join(self.project, "docs"))
         os.symlink("../config/master.key", os.path.join(self.project, "docs", "settings.json"))
         self.init_repo({"src/app.py": "x = 1\n"})
