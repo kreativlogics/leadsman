@@ -49,3 +49,10 @@ These are tested as expected failures, so a change that fixes one shows up.
   Lines of a tracked file that holds a private key header are never shown; a key whose header was removed is just
   base64 and can show. A pasted key block without its END line is hidden up to where its key lines stop; plain
   words right after it, up to the first punctuation mark, can be hidden with it.
+  The hiding can also run on over line and paragraph breaks, and over a line shaped like an armor header
+  (`Subject:`, `Comment:`, `Version:`, `Hash:`, `Charset:`), so a few unpunctuated lines of prose after a cut paste
+  can be hidden. It errs toward hiding.
+- **Tool resolver edge cases.** `git` and `gh` found only in the current folder or inside the repository are refused
+  on every platform. When the folder has no `.git` of its own and the nearest one is a dotfiles repo at `$HOME`, a
+  tool in an untracked or ignored home folder (such as `~/.local/bin`) is refused too. A repository rooted at `/`
+  (some containers) refuses every tool. The Windows rules are tested only through a simulated resolver.

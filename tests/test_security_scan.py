@@ -295,5 +295,19 @@ class OtherKeyFormats(RepoCase):
         self.assertIn("done.", out)
 
 
+class KeyBlockStillReported(unittest.TestCase):
+    """QA Q-1: a pasted key block is reported (kind and line) and still masked, not read as an empty placeholder."""
+    H = "-----" + "BEGIN " + "PRIVATE KEY" + "-----"
+    E = "-----" + "END " + "PRIVATE KEY" + "-----"
+    BODY = "MIIEpAIBAAKCAQEA3Tz2mr7SZiAMfQyuvBjM2E\nq9w8e7r6t5y4u3i2o1pAaSsDdFfGg"
+
+    def test_reported_with_header_line(self):
+        hits = secrets.scan_text("Log:\n%s\n%s\n%s" % (self.H, self.BODY, self.E))
+        self.assertEqual([h.describe() for h in hits], ["private key block (line 2)"])
+
+    def test_empty_placeholder_block_not_reported(self):
+        self.assertEqual(secrets.scan_text("%s\n...\n%s" % (self.H, self.E)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

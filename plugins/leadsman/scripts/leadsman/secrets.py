@@ -124,9 +124,22 @@ def scan_text(text, high_only=False, first_line=1):
     if not text:
         return hits
     seen = set()
+    for pid, label, rx, conf, grp, min_ent in PATTERNS:
+        if pid not in _KEY_BLOCKS:
+            continue
+        # A key block spans lines: match it on the whole text, so its body is seen and an empty header is not
+        # mistaken for a placeholder. The line reported is the header's.
+        for m in rx.finditer(text):
+            if _skipped(pid, m.group(grp), conf, min_ent):
+                continue
+            offset = text.count("\n", 0, m.start())
+            key = (offset, m.start(grp) - (text.rfind("\n", 0, m.start()) + 1))
+            if key not in seen:
+                seen.add(key)
+                hits.append(Hit(pid, label, first_line + offset, conf))
     for offset, line in enumerate(text.split("\n")):
         for pid, label, rx, conf, grp, min_ent in PATTERNS:
-            if high_only and conf != HIGH:
+            if pid in _KEY_BLOCKS or (high_only and conf != HIGH):
                 continue
             for m in rx.finditer(line):
                 value = m.group(grp)
