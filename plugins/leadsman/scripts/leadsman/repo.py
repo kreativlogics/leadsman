@@ -6,8 +6,8 @@ with safe_path, which refuses anything outside the repository root, including
 symlinks that point out of it.
 """
 
+import functools
 import os
-import shutil
 import subprocess
 
 GIT_TIMEOUT = 10
@@ -27,17 +27,105 @@ def child_env(extra_names=(), **fixed):
     return env
 
 
-def git_available():
-    return shutil.which("git") is not None
+def _norm(path):
+    """A real path in the case the file system compares in (Windows ignores case)."""
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _inside(path, folder):
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def _repo_root_of(folder):
+    """The nearest folder at or above folder that holds .git (the repository root), found without git, or None."""
+    probe = os.path.realpath(folder)
+    while True:
+        if os.path.exists(os.path.join(probe, ".git")):
+            return probe
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return None
+        probe = parent
+
+
+def _candidates(folder, name, windows, pathext):
+    """The file names a program name stands for in one folder: on Windows name plus each PATHEXT ending."""
+    if not windows:
+        return [os.path.join(folder, name)]
+    exts = [e for e in (pathext or ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    if any(name.lower().endswith(e.lower()) for e in exts):
+        return [os.path.join(folder, name)]
+    return [os.path.join(folder, name + e) for e in exts]
+
+
+def find_tool(name, path_env, avoid, windows=False, pathext=None, skip=()):
+    """(absolute path, refusal note) of a program found on PATH alone.
+
+    The current folder is never searched (Windows searches it first for a bare name), and neither is a relative
+    PATH entry, a folder in skip (the current folders), or any folder inside avoid (the repository being checked):
+    a git.exe or gh.exe committed there must not run. The note says why nothing was chosen when the only match was
+    in such a folder.
+    """
+    refused = None
+    avoid = [_norm(a) for a in avoid]
+    skip = set(_norm(f) for f in skip)
+    for entry in (path_env or "").split(os.pathsep):
+        entry = entry.strip().strip('"')
+        if not entry or not os.path.isabs(entry):
+            continue
+        real = _norm(entry)
+        for candidate in _candidates(entry, name, windows, pathext):
+            if not os.path.isfile(candidate) or not (windows or os.access(candidate, os.X_OK)):
+                continue
+            if real in skip or any(_inside(real, a) or _inside(_norm(candidate), a) for a in avoid):
+                refused = refused or candidate
+                continue
+            return os.path.abspath(candidate), None
+    if refused:
+        return None, ("%s was found only inside the repository (%s), so it is not run; install it outside the "
+                      "repository and put that folder on PATH." % (name, refused))
+    return None, None
+
+
+@functools.lru_cache(maxsize=32)
+def _tool(name, path_env, avoid, skip):
+    return find_tool(name, path_env, avoid, windows=os.name == "nt", pathext=os.environ.get("PATHEXT"), skip=skip)
+
+
+def tool(name, cwd=None):
+    """(absolute path or None, refusal note) for a program, resolved once per PATH and folder."""
+    try:
+        here = os.getcwd()
+    except OSError:
+        here = None
+    folders = set(os.path.realpath(f) for f in (here, cwd) if f)
+    roots = set(r for r in (_repo_root_of(f) for f in folders) if r)
+    return _tool(name, os.environ.get("PATH", ""), tuple(sorted(roots)), tuple(sorted(folders)))
+
+
+def tool_avoids(folder):
+    """True when folder is the current folder or inside its repository, where no tool is found or started."""
+    folder = _norm(folder)
+    try:
+        here = os.getcwd()
+    except OSError:
+        return False
+    root = _repo_root_of(here)
+    return folder == _norm(here) or bool(root) and _inside(folder, _norm(root))
+
+
+def git_available(cwd=None):
+    return tool("git", cwd)[0] is not None
 
 
 def run_git(args, cwd, timeout=GIT_TIMEOUT):
     """Run a read-only git command. Returns (returncode, stdout). Never raises for git errors."""
-    if not git_available():
+    git = tool("git", cwd)[0]
+    if git is None:
         return 127, ""
     env = child_env(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
     try:
-        res = subprocess.run(["git", "--no-pager"] + list(args), cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        res = subprocess.run([git, "--no-pager"] + list(args), cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
                              timeout=timeout, errors="replace")
     except (OSError, ValueError, subprocess.SubprocessError):

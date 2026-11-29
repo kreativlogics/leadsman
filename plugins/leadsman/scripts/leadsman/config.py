@@ -122,7 +122,7 @@ def validate(data, where):
                 raise ConfigError("%s: status_map: expected an object of status name -> category." % where)
             for name, cat in value.items():
                 if cat not in CATEGORIES:
-                    raise ConfigError("%s: status_map.%s: expected one of %s, got %r."
+                    raise ConfigError("%s: status_map.%r: expected one of %s, got %r."
                                       % (where, name, ", ".join(CATEGORIES), cat))
     for text in _strings(data):
         if secrets.scan_text(text, high_only=True):

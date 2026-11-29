@@ -1,6 +1,6 @@
 {
   "name": "leadsman",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Checks whether a ticket is ready to build, against the code. Every claim cites file:line or is marked unverified, a script confirms each citation, and the result is one decision: Ready, Fix then ready (rewritten text), Ask (drafted question), Duplicate, Close or Park. Duplicate and Close must survive a disproof. Read-only: never writes to a tracker. Stdlib Python, no dependencies.",
   "author": {
     "name": "KreativLogics",
@@ -9,6 +9,9 @@
   "homepage": "https://github.com/kreativlogics/leadsman",
   "repository": "https://github.com/kreativlogics/leadsman",
   "license": "MIT",
+  "engines": {
+    "claude-code": ">=2.1.271"
+  },
   "keywords": [
     "tickets",
     "backlog",

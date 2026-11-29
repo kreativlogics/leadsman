@@ -12,7 +12,8 @@ The check skill has the model write its findings to `work/findings.json` in the 
   "checks": {
     "valid": {"status": "pass", "summary": "still loads every row",
               "evidence": [{"file": "src/reports/export.py", "line": 88, "quote": "rows = query.all()"}]},
-    "reachable": {"status": "pass", "summary": "...", "evidence": [{"file": "...", "line": 1}]},
+    "reachable": {"status": "pass", "summary": "...",
+                  "evidence": [{"file": "...", "line": 1, "quote": "exact text on that line"}]},
     "references": {"status": "fail", "summary": "...", "evidence": []},
     "clear": {"status": "pass", "summary": "...", "ticket_quote": "exact words from the ticket"},
     "testable": {"status": "warn", "summary": "..."},
@@ -46,7 +47,7 @@ Each evidence item is confirmed:
 - `quote` is at least 12 characters (spaces not counted), or covers most (60%) of the one line it is on, so a fragment such as `ret` proves nothing. The same rule applies to `ticket_quote`.
 
 Items that fail are dropped and listed under "Evidence that could not be confirmed". A `pass`, `warn` or `fail`
-on `valid`, `reachable` or `references` with no confirmed item becomes `unverified`. With `evidence: all`, `clear`,
+on `valid`, `reachable` or `references` with no confirmed item becomes `unverified`. The report shows such a check as `unverified`, except when the model's own status was `fail`: then it shows `fail (not confirmed)` with the reason, because that claimed fail still blocks Ready. The result keeps the model's status as `claimed`. With `evidence: all`, `clear`,
 `testable` and `safe` need a `ticket_quote` found in the ticket body (from line 3; the title and status lines do not
 count); code evidence does not count for them, and without the quote they become `unverified`.
 

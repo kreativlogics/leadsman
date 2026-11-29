@@ -325,7 +325,7 @@ class Cli(RepoCase):
         self.assertFalse(os.path.exists(os.path.join(self.home, ".leadsman")))
 
     def test_version(self):
-        self.assertIn("leadsman 0.1.0", self.check("version"))
+        self.assertIn("leadsman 0.2.0", self.check("version"))
 
 
 if __name__ == "__main__":

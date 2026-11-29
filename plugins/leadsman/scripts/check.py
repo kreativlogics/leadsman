@@ -278,13 +278,15 @@ def cmd_issue(args):
                 comment.get("author"), dict) else "someone"
             parts += ["", "---", "Comment by %s:" % author, comment.get("body") or ""]
     text = "\n".join(parts)
-    secrets.remember(secrets.found_values(text, everywhere=True))
     # A lone surrogate cannot be written as UTF-8; it becomes "?" rather than stopping the run.
     raw = text.encode("utf-8", "replace")
     cut = len(raw) > intake.MAX_BYTES
+    # Cut on a character boundary, and say so: a silent cut would check part of the issue as if it were all.
+    # Secrets are looked for after the cut, so an issue of any size costs the same bounded scan.
+    text = raw[:intake.MAX_BYTES].decode("utf-8", errors="ignore")
+    secrets.remember(secrets.found_values(text, everywhere=True))
     try:
-        # Cut on a character boundary, and say so: a silent cut would check part of the issue as if it were all.
-        text = intake.load(raw[:intake.MAX_BYTES].decode("utf-8", errors="ignore"))
+        text = intake.load(text)
     except intake.IntakeError as exc:
         _fail(str(exc))
     out_path = _work_file(data, "ticket.md")
@@ -357,7 +359,8 @@ def cmd_verdict(args):
     elif not ctx["overlap_possible"]:
         overlap_note = "Overlap search was skipped: %s." % ctx["overlap_reason"]
     elif isinstance(findings.get("overlap"), dict) and findings["overlap"].get("skipped"):
-        overlap_note = "Overlap search was skipped: %s." % secrets.mask(" ".join(str(findings["overlap"]["skipped"]).split()))[:200]
+        overlap_note = "Overlap search was skipped: %s." % verdict.masked_cut(
+            " ".join(str(findings["overlap"]["skipped"]).split()), 200)
     injected = intake.analyse(ticket_text)["instruction_lines"]
     # The team rules are read again here, so their lines addressed to an AI are listed in the report itself.
     rules_text, _ = _team_rules(ctx["repo_root"], eff.get("rules_file"))

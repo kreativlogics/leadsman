@@ -21,7 +21,6 @@ Common: --data DIR, given once before the command. The repository is the current
 import argparse
 import json
 import os
-import shutil
 import sys
 import time
 
@@ -29,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True  # Never write __pycache__ into the plugin folder; only the data folder is written.
 
-from leadsman import __version__, config, context, intake, probe, repo, secrets, statusmap, workfiles  # noqa: E402
+from leadsman import __version__, config, context, ghread, intake, probe, repo, secrets, statusmap, workfiles  # noqa: E402,E501
 
 VENDOR_DIRS = ("vendor", "node_modules", "dist", "build", "third_party", "external", ".venv", "Pods")
 
@@ -46,7 +45,12 @@ def _resolve(data, project):
     try:
         return config.resolve(data, project)
     except config.ConfigError as exc:
-        sys.exit("Config error: %s" % exc)
+        sys.exit("Config error: %s" % _line(exc))
+
+
+def _line(text):
+    """Config notes and errors quote names and values from config files: they print as one line, no control codes."""
+    return secrets.printable(text)
 
 
 def cmd_show(args):
@@ -62,7 +66,7 @@ def cmd_show(args):
         shown = json.dumps(secrets.mask_tree(value)) if isinstance(value, (list, dict, str)) else value
         print("%-14s %-40s (%s)" % (key, shown, eff.sources[key]))
     for note in eff.notes:
-        print("Note: %s" % note)
+        print("Note: %s" % _line(note))
 
 
 def cmd_explain(args):
@@ -106,7 +110,7 @@ def _read_layer(path):
     try:
         layer = config.read_json(path)
     except config.ConfigError as exc:
-        sys.exit("Not changed: %s Fix or remove it first." % exc)
+        sys.exit("Not changed: %s Fix or remove it first." % _line(exc))
     if layer is None:
         return {}
     if not isinstance(layer, dict) or not isinstance(layer.get("status_map", {}), dict):
@@ -139,11 +143,11 @@ def cmd_set(args):
     try:
         config.write_layer(path, layer, inside=_repo_of(args, path))
     except config.ConfigError as exc:
-        sys.exit("Not saved: %s" % exc)
+        sys.exit("Not saved: %s" % _line(exc))
     print("Saved %s in %s." % (key, path))
     eff = _resolve(data, project)
     for note in eff.notes:
-        print("Note: %s" % note)
+        print("Note: %s" % _line(note))
 
 
 def cmd_unset(args):
@@ -157,7 +161,7 @@ def cmd_unset(args):
             layer.pop(args.key, None)
         config.write_layer(path, layer, inside=_repo_of(args, path))
     except config.ConfigError as exc:
-        sys.exit("Not changed: %s" % exc)
+        sys.exit("Not changed: %s" % _line(exc))
     print("Removed %s from %s." % (args.key, path))
 
 
@@ -241,7 +245,7 @@ def cmd_init(args):
     try:
         config.write_layer(path, layer, inside=_repo_of(args, path))
     except config.ConfigError as exc:
-        sys.exit("Not saved: %s" % exc)
+        sys.exit("Not saved: %s" % _line(exc))
     print("Saved %s." % path)
 
 
@@ -255,7 +259,7 @@ def cmd_statuses(args):
     except RecursionError:
         sys.exit("Cannot read %s (nested too deeply)." % args.file)
     except ValueError as exc:
-        sys.exit("Cannot read %s (%s)." % (args.file, exc))
+        sys.exit("Cannot read %s (%s)." % (args.file, _line(exc)))
     if not isinstance(items, list):
         sys.exit("Expected a JSON list of status names or {\"name\", \"native\"} objects.")
     guesses = statusmap.map_statuses(items[:200])
@@ -281,14 +285,22 @@ def cmd_statuses(args):
     try:
         config.write_layer(path, layer, inside=_repo_of(args, path))
     except config.ConfigError as exc:
-        sys.exit("Not saved: %s" % exc)
+        sys.exit("Not saved: %s" % _line(exc))
     left = [g["name"] for g in guesses if g["name"] not in mapping]
     print("Saved %d status mappings in %s." % (len(mapping), path))
     if left:
-        print("Not mapped (add \"accept\": CATEGORY to their entries in the file): %s" % ", ".join(left))
+        # Tracker names print as JSON strings, so a newline or escape code in one cannot forge a line.
+        print("Not mapped (add \"accept\": CATEGORY to their entries in the file): %s"
+              % ", ".join(json.dumps(n) for n in left))
     # A project file may not map a status to done; say so now rather than let it look saved and working.
     for note in _resolve(data, project).notes:
-        print("Note: %s" % note)
+        print("Note: %s" % _line(note))
+
+
+def _refused(name):
+    """Why a tool found only inside the repository is not used, for doctor's line; empty otherwise."""
+    note = repo.tool(name)[1]
+    return ": %s" % _line(note) if note else ""
 
 
 def cmd_doctor(args):
@@ -302,9 +314,10 @@ def cmd_doctor(args):
         print("%s %s" % ("ok  " if ok else ("warn" if warn_only else "FAIL"), text))
 
     line(sys.version_info >= (3, 9), "Python %s (3.9 or newer needed)" % sys.version.split()[0])
-    line(repo.git_available(), "git on PATH (without it, checks run on ticket text only)", warn_only=True)
-    line(shutil.which("gh") is not None, "gh on PATH (without it, GitHub issues and overlap search are skipped)",
+    line(repo.git_available(), "git on PATH (without it, checks run on ticket text only)%s" % _refused("git"),
          warn_only=True)
+    line(ghread.available(), "gh on PATH (without it, GitHub issues and overlap search are skipped)%s"
+         % _refused("gh"), warn_only=True)
     try:
         os.makedirs(data, exist_ok=True)
         probe_file = os.path.join(data, ".probe")
@@ -317,10 +330,10 @@ def cmd_doctor(args):
         eff = config.resolve(data, project)
         line(True, "config valid (preset %s)" % eff.get("preset"))
         for note in eff.notes:
-            print("     note: %s" % note)
+            print("     note: %s" % _line(note))
     except config.ConfigError as exc:
         eff = None
-        line(False, "config: %s" % exc)
+        line(False, "config: %s" % _line(exc))
     ctx = context.gather(project)
     if ctx["repo_root"]:
         line(not ctx["stale"], "base branch fresh%s" % (": " + ctx["stale_reason"] if ctx["stale"] else ""),
@@ -329,7 +342,7 @@ def cmd_doctor(args):
         print("     status map: %d statuses mapped" % len(eff.get("status_map")))
     start = time.time()
     sample = "Fix `parse_config` in src/config.py when \"Missing value\" appears."
-    probe.probe(ctx["repo_root"], intake.analyse(sample)["refs"])
+    probe.probe(ctx["repo_root"], intake.analyse(sample)["refs"], history=False)
     line(True, "sample lookup ran in %.0f ms" % ((time.time() - start) * 1000))
     print("leadsman %s: %d problem(s)." % (__version__, problems))
     return 1 if problems else 0

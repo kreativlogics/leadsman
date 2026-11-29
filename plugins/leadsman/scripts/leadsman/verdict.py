@@ -18,6 +18,26 @@ CHECKS = ("valid", "reachable", "references", "clear", "testable", "safe", "size
 CODE_CHECKS = ("valid", "reachable", "references")
 TEXT_CHECKS = ("clear", "testable", "safe")
 STATUSES = ("pass", "warn", "fail", "unverified")
+
+# Why a check was downgraded, and what the report says when the model's own status was fail.
+def _sentence(text):
+    """text as a sentence followed by a space: its own end mark kept, a period added only when it has none."""
+    text = (text or "").rstrip()
+    while text.endswith(". ."):
+        text = text[:-2].rstrip()
+    if not text:
+        return ""
+    return text + (" " if text[-1] in ".?!" else ". ")
+
+
+NO_EVIDENCE = "no confirmed file:line evidence"
+NO_REPO = "no git repository, so this was not checked against code"
+NO_QUOTE = "no ticket_quote found in the ticket"
+_UNCONFIRMED_FAIL = {
+    NO_EVIDENCE: "No file:line evidence was confirmed, so this is the model's claim; it still blocks Ready.",
+    NO_REPO: "Not checked against code (no git repository); it still blocks Ready.",
+    NO_QUOTE: "No quote from the ticket was found, so this is the model's claim; it still blocks Ready.",
+}
 DECISIONS = ("ready", "fix", "ask", "duplicate", "close", "park")
 DISPROOF = ("stands", "disproved", "not_run")
 LABELS = {
@@ -165,9 +185,14 @@ def _quote_found(quote, lines):
     return False
 
 
+def masked_cut(value, limit):
+    """Masked, cut, then masked again: a secret cut first would print in part, and a cut can change what matches."""
+    return secrets.mask(secrets.mask(value)[:limit])
+
+
 def _text(value, limit=MAX_TEXT):
-    """Masked, then cut: a secret cut first would no longer match its pattern and print in part."""
-    return secrets.mask(value)[:limit] if isinstance(value, str) else ""
+    """Model-written text, masked around its cut (see masked_cut); not text gives ""."""
+    return masked_cut(value, limit) if isinstance(value, str) else ""
 
 
 def evaluate(findings, ctx, cfg_values, ticket_text=None):
@@ -207,7 +232,7 @@ def evaluate(findings, ctx, cfg_values, ticket_text=None):
             problems.append("checks.%s.status must be one of %s" % (name, ", ".join(STATUSES)))
             continue
         claimed[name] = status
-        item = {"status": status, "summary": _text(raw.get("summary"), 600),
+        item = {"status": status, "claimed": status, "summary": _text(raw.get("summary"), 600),
                 "reason": _text(raw.get("reason"), 600), "evidence": [], "downgraded": None}
         evidence = raw.get("evidence") or []
         if not isinstance(evidence, list):
@@ -224,14 +249,14 @@ def evaluate(findings, ctx, cfg_values, ticket_text=None):
             # Under evidence "all" a text check rests on the ticket's own words; a code line does not stand in.
             if not _has_ticket_quote(raw, ticket_text):
                 item["status"] = "unverified"
-                item["downgraded"] = "no ticket_quote found in the ticket"
+                item["downgraded"] = NO_QUOTE
         elif status in ("pass", "fail", "warn") and needs_evidence:
             if not root and not (name in TEXT_CHECKS and _has_ticket_quote(raw, ticket_text)):
                 item["status"] = "unverified"
-                item["downgraded"] = "no git repository, so this was not checked against code"
+                item["downgraded"] = NO_REPO
             elif not item["evidence"] and not (name in TEXT_CHECKS and _has_ticket_quote(raw, ticket_text)):
                 item["status"] = "unverified"
-                item["downgraded"] = "no confirmed file:line evidence"
+                item["downgraded"] = NO_EVIDENCE
         if status == "unverified" and not item["reason"] and not item["downgraded"]:
             problems.append("checks.%s is unverified but gives no reason" % name)
         checks[name] = item
@@ -380,13 +405,15 @@ def _code(text):
     Git allows newlines, "|" and backticks in file names; any of them would end the span or the row and let a file
     name add lines to the report.
     """
-    text = "".join(" " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in secrets.mask(text or ""))
+    # Control characters go first: masking then sees the text as the report shows it.
+    text = secrets.mask(secrets.printable(text or ""))
     return text.replace("`", "'").replace("|", "\\|")
 
 
 def _cell(text):
-    # Mask before escaping: an escaped "|" would stop a remembered secret from matching.
-    return secrets.mask(text or "").replace("|", "\\|").replace("\n", " ").strip()
+    # Newlines and control characters go before masking, so a value the mask let pass cannot turn into a key header
+    # afterwards; masking goes before escaping, as an escaped "|" would stop a remembered secret from matching.
+    return secrets.mask(secrets.printable(text or "")).replace("|", "\\|").strip()
 
 
 def render(result, ctx, findings, overlap_note=None, instruction_lines=None, ticket_text=None,
@@ -428,11 +455,18 @@ def render(result, ctx, findings, overlap_note=None, instruction_lines=None, tic
         c = result["checks"][name]
         ev = ", ".join("`%s:%d`" % (_code(e["file"]), e["line"]) for e in c["evidence"][:6])
         note = c["summary"] or c["reason"]
-        if c["downgraded"]:
+        shown = c["status"]
+        if c["downgraded"] and c.get("claimed") == "fail":
+            # The model's fail still blocks Ready, so the report says so instead of hiding it under "unverified".
+            shown = "fail (not confirmed)"
+            note = "%s%s" % (_sentence(note), _UNCONFIRMED_FAIL.get(
+                c["downgraded"], "Not confirmed (%s), so this is the model's claim; it still blocks Ready."
+                % c["downgraded"]))
+        elif c["downgraded"]:
             note = "%s (unverified: %s)" % (note, c["downgraded"]) if note else "unverified: %s" % c["downgraded"]
         elif c["status"] == "unverified" and c["reason"] and c["summary"]:
             note = "%s (unverified: %s)" % (c["summary"], c["reason"])
-        out.append("| %s | %s | %s%s |" % (CHECK_TITLES[name], c["status"], _cell(note),
+        out.append("| %s | %s | %s%s |" % (CHECK_TITLES[name], shown, _cell(note),
                                             (" " + ev) if ev else ""))
     out.append("")
     if result["decision"] == "fix":
@@ -466,11 +500,24 @@ def render(result, ctx, findings, overlap_note=None, instruction_lines=None, tic
                     out.append("- line %s: %s" % (line.get("line"), _cell(_text(line.get("text"), 200))))
     out.append("")
     out.append("_leadsman never writes to your tracker. Copy what you need._")
-    return _CONTROL.sub(" ", secrets.mask("\n".join(out))) + "\n"
+    return "\n".join(_final(entry) for entry in out) + "\n"
+
+
+class _Fenced(str):
+    """A fenced block, masked and fenced already: masking it again could hide its fence."""
+
+
+def _final(entry):
+    """One report entry, masked on its own: a match never spans two entries, so it cannot hide banners or a fence."""
+    if isinstance(entry, _Fenced):
+        return str(entry)
+    return _CONTROL.sub(" ", secrets.mask(_CONTROL.sub(" ", entry)))
 
 
 def _fenced(text):
+    """text in a code fence longer than any run of backticks in it, chosen after masking (masking changes text)."""
+    text = secrets.mask(_CONTROL.sub(" ", text or "")).strip()
     fence = "```"
     while fence in text:
         fence += "`"
-    return "%s\n%s\n%s" % (fence, text.strip(), fence)
+    return _Fenced("%s\n%s\n%s" % (fence, text, fence))

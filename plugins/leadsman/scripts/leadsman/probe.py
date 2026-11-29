@@ -4,6 +4,7 @@ Searches are fixed-string (`git grep -F`) with the pattern passed after `-e`,
 so ticket text can't become a regex, an option or a shell command.
 """
 
+import os
 import re
 import time
 
@@ -97,7 +98,7 @@ KEY_LINE = "[hidden: line of a file holding a private key]"
 
 def _key_files(root):
     """Tracked files holding a private key header, or False when git failed (so every line is hidden)."""
-    code, out = repo.run_git(["grep", "-z", "-l", "-I", "-E", "--full-name", "-e", "-----BEGIN [A-Z ]*PRIVATE KEY",
+    code, out = repo.run_git(["grep", "-z", "-l", "-I", "-E", "--full-name", "-e", secrets.KEY_HEADER,
                               "--", "."], cwd=root)
     if code not in (0, 1):
         return False
@@ -144,6 +145,61 @@ def _glob_escape(text):
     return re.sub(r"([*?\[\]])", r"[\1]", text)
 
 
+HEAD_BYTES = 65536
+
+
+def _head_lines(real_path):
+    """The whole lines in the first HEAD_BYTES of a file too large to read whole, or None."""
+    try:
+        with open(real_path, "rb") as fh:
+            data = fh.read(HEAD_BYTES)
+    except OSError:
+        return None
+    text = data.decode("utf-8", errors="replace")
+    lines = text.split("\n")[:-1]  # the last piece may be cut mid-line
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
+
+
+def _is_binary(lines):
+    """Git's own test: a NUL byte near the start means binary."""
+    return any("\x00" in ln for ln in (lines or ())[:200])
+
+
+def _named_file_lines(real_path):
+    """Lines to cite a file named without a line from: the whole file, or the head of a big one."""
+    lines = repo.read_lines(real_path)
+    if lines is None and os.path.isfile(real_path):
+        lines = _head_lines(real_path)
+    return lines
+
+
+def _readable_lines(root, rel):
+    """The lines of a tracked file, or None when it can't be read or holds a private key (never shown).
+
+    A tracked symlink is followed only to a file git tracks too: one pointing at an ignored .env or key file
+    must not show its first line.
+    """
+    resolved = repo.safe_path(root, rel)
+    if resolved and not repo.is_tracked(root, resolved[1]):
+        resolved = None
+    lines = _named_file_lines(resolved[0]) if resolved else None
+    if lines and secrets.holds_private_key("\n".join(lines)):
+        return None
+    return lines
+
+
+def _first_line(rel, lines):
+    """Evidence for a file named without a line: its first line with text, or no line at all.
+
+    A binary file has no text line, so none of its bytes are shown.
+    """
+    if not _is_binary(lines):
+        for number, text in enumerate(lines or (), 1):
+            if text.strip():
+                return {"file": rel, "line": number, "text": _shown(text, _near_values(lines, number))}
+    return {"file": rel, "line": None, "text": ""}
+
+
 def probe_path(root, ref, exclude=None):
     value = ref["value"]
     result = {"found": False, "evidence": [], "note": ""}
@@ -174,17 +230,40 @@ def probe_path(root, ref, exclude=None):
                 else:
                     result["note"] = "file exists but has %d lines, not %d" % (len(lines), at)
         else:
-            result["evidence"].append({"file": rel, "line": 1, "text": (_shown(lines[0], _near_values(lines, 1)) if lines else "")})
+            named = lines if lines is not None else _named_file_lines(real)
+            if named and secrets.holds_private_key("\n".join(named)):
+                result["note"] = "file holds a private key; its lines are not shown"
+                return result
+            first = _first_line(rel, named)
+            result["evidence"].append(first)
+            if first["line"] is None:
+                result["note"] = _no_line_note(named)
         return result
     if "/" not in value.strip("/"):
         matches = _find_by_name(root, value.strip("/"), exclude)
         if matches:
             result["found"] = True
-            result["note"] = "found by name"
-            result["evidence"] = [{"file": m, "line": 1, "text": ""} for m in matches]
+            result["evidence"] = [_first_line(m, _readable_lines(root, m)) for m in matches]
+            no_line = all(e["line"] is None for e in result["evidence"])
+            result["note"] = "found by name (%s)" % _no_line_note(None, result["evidence"], root) if no_line \
+                else "found by name"
             return result
     result["note"] = "not a tracked file in this repository"
     return result
+
+
+def _no_line_note(lines, evidence=None, root=None):
+    """Why a file named without a line has no line to cite."""
+    if evidence is not None:
+        kinds = set()
+        for e in evidence:
+            kinds.add(_no_line_note(_readable_lines(root, e["file"])))
+        return kinds.pop() if len(kinds) == 1 else "no text line"
+    if lines is None:
+        return "unreadable or holds a private key, so no line is shown"
+    if _is_binary(lines):
+        return "binary file, no text line"
+    return "no text line"
 
 
 def _route_needle(value):
@@ -220,9 +299,66 @@ def probe_issue(root, value):
 
 
 TIME_BUDGET = 60
+MAX_HISTORY = 5
+HISTORY_MIN = 4
+HISTORY_TIMEOUT = 5
+HISTORY_BUDGET = 10
+HISTORY_HINT = "last commit whose change added or removed this name; a lead, not evidence"
 
 
-def probe(root, refs, exclude=None, max_refs=40, budget=TIME_BUDGET):
+def probe_history(root, name, exclude=None, timeout=HISTORY_TIMEOUT):
+    """(lead, note): the newest commit whose diff adds or removes name, from local history only.
+
+    -S is fixed-string; the name is glued to the option so it can never be read as another option. Paths the
+    config excludes are left out, as in every other search. A lookup that does not finish says so in the note.
+    """
+    started = time.monotonic()
+    code, out = repo.run_git(["log", "-n", "1", "--format=%h%x09%as%x09%s", "-S" + name, "--", "."]
+                             + [":(exclude,glob)%s" % p.lstrip("/") for p in (exclude or []) if p], cwd=root,
+                             timeout=timeout)
+    if code != 0:
+        if time.monotonic() - started >= timeout - 0.05:
+            return None, "history lookup did not finish in time, so no lead"
+        return None, "history lookup failed; no lead"
+    parts = out.split("\n", 1)[0].split("\t", 2) if out.strip() else []
+    if len(parts) != 3:
+        return None, ""
+    commit, date, subject = parts
+    return ({"commit": commit, "date": date, "subject": secrets.mask(subject[:MASK_SPAN])[:120],
+             "hint": HISTORY_HINT}, "")
+
+
+def _code_like(value):
+    """0 for names that look like code (snake_case, dotted, Class::method, camelCase), 1 for plain words."""
+    if re.search(r"[_.:#]|->|\(", value) or re.match(r"[a-z]+[A-Z]", value):
+        return 0
+    return 1
+
+
+def _add_history(root, items, exclude):
+    """History leads for missing symbols: code-like names first, at most MAX_HISTORY, within HISTORY_BUDGET."""
+    wanted = [i for i in items if i.get("checked") and i.get("found") is False and i["kind"] == "symbol"
+              and len(i["value"]) >= HISTORY_MIN]
+    wanted.sort(key=lambda i: _code_like(i["value"]))  # stable: ticket order within each group
+    deadline = time.monotonic() + HISTORY_BUDGET
+    def say(item, text):
+        item["note"] = "%s; %s" % (item["note"], text) if item.get("note") else text
+
+    for n, item in enumerate(wanted):
+        left = deadline - time.monotonic()
+        if n >= MAX_HISTORY:
+            say(item, "no history lookup (at most %d per ticket)" % MAX_HISTORY)
+        elif left < 0.5:
+            say(item, "no history lookup (its time budget was used up)")
+        else:
+            lead, note = probe_history(root, item["value"], exclude, timeout=min(HISTORY_TIMEOUT, left))
+            if lead:
+                item["history"] = lead
+            elif note:
+                say(item, note)
+
+
+def probe(root, refs, exclude=None, max_refs=40, budget=TIME_BUDGET, history=True):
     """Look up each reference. Without a repository, everything is unverified.
 
     The lookups share one time budget, so a huge history cannot push the command past the caller's timeout.
@@ -264,4 +400,6 @@ def probe(root, refs, exclude=None, max_refs=40, budget=TIME_BUDGET):
         else:
             item.update({"checked": False, "note": "links are not opened"})
         out.append(item)
+    if root and history and time.monotonic() <= deadline:
+        _add_history(root, out, exclude)
     return out

@@ -6,7 +6,6 @@ and a fetch command is suggested for the user to run.
 
 import os
 import re
-import shutil
 import time
 
 from . import repo
@@ -68,7 +67,7 @@ def _last_remote_update(root, default):
 def gather(project_dir, stale_days=7, now=None):
     now = now or time.time()
     info = {
-        "git": repo.git_available(),
+        "git": repo.git_available(project_dir),
         "repo_root": None,
         "branch": None,
         "head": None,
@@ -78,7 +77,7 @@ def gather(project_dir, stale_days=7, now=None):
         "stale": False,
         "stale_reason": None,
         "fetch_command": None,
-        "gh": shutil.which("gh") is not None,
+        "gh": repo.tool("gh")[0] is not None,
         "github_repo": None,
         "overlap_possible": False,
         "overlap_reason": None,
@@ -116,7 +115,7 @@ def gather(project_dir, stale_days=7, now=None):
     slug = github_slug(out) if code == 0 else None
     info["github_repo"] = slug
     if not info["gh"]:
-        info["overlap_reason"] = "gh is not installed"
+        info["overlap_reason"] = (repo.tool("gh")[1] or "gh is not installed").rstrip(".")
     elif not slug:
         info["overlap_reason"] = "the origin remote is not on github.com"
     else:

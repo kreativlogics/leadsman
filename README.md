@@ -2,33 +2,52 @@
 
 **Check a ticket against the code before anyone builds it.**
 
-A leadsman sounds the depth before the ship moves. This Claude Code plugin does that for tickets: it reads the
-ticket, looks up everything it names in your repository, and tells you whether it is ready to build, with
-`file:line` behind every claim.
+```
+/leadsman:check 41
 
-What makes it different from asking an assistant "is this ticket good?":
+# leadsman: Fix then ready
+| Check | Result | Evidence |
+|---|---|---|
+| References true | fail | ticket says ReportExporter.run; the method is export_all `src/reports/export.py:61` |
+## Rewritten ticket ...
+```
 
-- **Evidence is checked by a script, not trusted.** Every `file:line` the model cites is opened and confirmed: the
-  file is tracked by git in this repository with no uncommitted changes, the line exists, and the quoted text is on or next to that line. Anything that fails
-  is dropped and listed, and a code check left without confirmed evidence becomes **unverified**. The model cannot
-  talk a check into passing.
-- **One decision, ready to use.** Ready, **Fix then ready** (with the rewritten ticket), **Ask** (with the question to
-  send), **Duplicate**, **Close** or **Park**.
-- **Duplicate and Close must survive a disproof.** The skill has a fresh read-only agent try to prove them wrong first,
-  and the report shows its reply. If it was not run, or it found a gap, the verdict becomes Ask. The script enforces
-  the rule but cannot see the agent itself; see [docs/limits.md](docs/limits.md).
-- **It never writes to your tracker.** No comments, no status moves, no labels. You copy what you want.
-- **Honest about its base.** No git repository: the verdict is capped and says so. A base branch behind its remote or
-  not fetched lately: a banner gives the exact `git fetch` to run. leadsman never fetches for you.
-
-## Install
+Every `file:line` in a report has been opened by a script. In a git repository, a code check without confirmed
+evidence is marked and cannot make a ticket Ready; outside one, the verdict is capped and says so. One decision,
+nothing written to your tracker.
 
 ```
 /plugin marketplace add kreativlogics/leadsman
 /plugin install leadsman@leadsman
 ```
 
-Needs Python 3.9 or newer and git. `gh` is optional (GitHub issues and the overlap search).
+Then: `/leadsman:check 123` (a GitHub issue, a link, or pasted text).
+
+Needs Claude Code 2.1.271 or newer, Python 3.9 or newer, and git. `gh` is optional (GitHub issues and the overlap
+search).
+
+## Why it is different
+
+A leadsman sounds the depth before the ship moves. This plugin does that for tickets: it reads the ticket, looks up
+everything it names in your repository, and tells you whether it is ready to build, with `file:line` behind every
+claim. Compared with asking an assistant "is this ticket good?":
+
+- **Evidence is checked by a script, not trusted.** Every `file:line` the model cites is opened and confirmed: the
+  file is tracked by git in this repository with no uncommitted changes, the line exists, and the quoted text is on
+  or next to that line. Anything that fails is dropped and listed. A code check left without confirmed evidence
+  shows as **unverified**, or as **fail (not confirmed)** when the model said fail: that one still blocks Ready. The
+  model cannot talk a check into passing.
+- **One decision, ready to use.** Ready, **Fix then ready** (with the rewritten ticket), **Ask** (with the question to
+  send), **Duplicate**, **Close** or **Park**.
+- **Duplicate and Close must survive a disproof.** The skill has a fresh read-only agent try to prove them wrong first,
+  and the report shows its reply. If it was not run, or it found a gap, the verdict becomes Ask. The script enforces
+  the rule but cannot see the agent itself; see [docs/limits.md](docs/limits.md).
+- **Renamed code leaves a trail.** A name the ticket uses that is no longer in the code can get a lead: the last local
+  commit that added or removed it, whose subject often names the replacement. The model searches for that and cites
+  today's code, never the lead.
+- **It never writes to your tracker.** No comments, no status moves, no labels. You copy what you want.
+- **Honest about its base.** No git repository: the verdict is capped and says so. A base branch behind its remote or
+  not fetched lately: a banner gives the exact `git fetch` to run. leadsman never fetches for you.
 
 ## Use
 
@@ -57,7 +76,7 @@ A report looks like this:
 # leadsman: Fix then ready
 
 **Ticket:** Export fails for large reports (owner/repo#41)
-**Checked against:** `shop` at 3f2a91c (branch master)
+**Checked against:** `shop` at 3f2a91c (branch `master`)
 
 | Check | Result | Evidence |
 |---|---|---|

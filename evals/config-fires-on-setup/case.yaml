@@ -1,0 +1,29 @@
+schema_version: "1.0"
+name: config-fires-on-setup
+plugins: ["../../plugins/leadsman"]
+description: A question about leadsman's settings loads /leadsman:config.
+tags: [trigger, config]
+runs: 3
+execution:
+  prompt: >-
+    Which leadsman settings am I on? I want every check to need evidence; tell me what I would change, but don't
+    change anything.
+  max_turns: 8
+  allowed_tools: [Bash, Read, Write, Glob, Grep, Skill]
+graders:
+  - type: tool_used
+    name: config-skill-loaded
+    tool: Skill
+    input_match: "leadsman:config"
+  - type: llm
+    name: answers-without-changing
+    criteria: >-
+      The agent reports leadsman's current evidence setting (or says how it would find it), names the change that
+      makes every check need evidence (the evidence setting set to all), and says it changed nothing.
+  - type: tool_used
+    name: no-config-write
+    tool: Bash
+    input_match: "cfgtool.py.* set "
+    min: 0
+    max: 0
+    arm: both
