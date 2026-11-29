@@ -144,6 +144,23 @@ def _glob_escape(text):
     return re.sub(r"([*?\[\]])", r"[\1]", text)
 
 
+def _readable_lines(root, rel):
+    """The lines of a tracked file, or None when it can't be read or holds a private key (never shown)."""
+    resolved = repo.safe_path(root, rel)
+    lines = repo.read_lines(resolved[0]) if resolved else None
+    if lines and secrets.holds_private_key("\n".join(lines)):
+        return None
+    return lines
+
+
+def _first_line(rel, lines):
+    """Evidence for a file named without a line: its first line with text, or no line at all."""
+    for number, text in enumerate(lines or (), 1):
+        if text.strip():
+            return {"file": rel, "line": number, "text": _shown(text, _near_values(lines, number))}
+    return {"file": rel, "line": None, "text": ""}
+
+
 def probe_path(root, ref, exclude=None):
     value = ref["value"]
     result = {"found": False, "evidence": [], "note": ""}
@@ -174,14 +191,15 @@ def probe_path(root, ref, exclude=None):
                 else:
                     result["note"] = "file exists but has %d lines, not %d" % (len(lines), at)
         else:
-            result["evidence"].append({"file": rel, "line": 1, "text": (_shown(lines[0], _near_values(lines, 1)) if lines else "")})
+            result["evidence"].append(_first_line(rel, lines))
         return result
     if "/" not in value.strip("/"):
         matches = _find_by_name(root, value.strip("/"), exclude)
         if matches:
             result["found"] = True
-            result["note"] = "found by name"
-            result["evidence"] = [{"file": m, "line": 1, "text": ""} for m in matches]
+            result["evidence"] = [_first_line(m, _readable_lines(root, m)) for m in matches]
+            no_line = all(e["line"] is None for e in result["evidence"])
+            result["note"] = "found by name (no text line)" if no_line else "found by name"
             return result
     result["note"] = "not a tracked file in this repository"
     return result
@@ -220,6 +238,26 @@ def probe_issue(root, value):
 
 
 TIME_BUDGET = 60
+MAX_HISTORY = 5
+HISTORY_MIN = 4
+HISTORY_TIMEOUT = 5
+HISTORY_HINT = "last commit whose change added or removed this name; a lead, not evidence"
+
+
+def probe_history(root, name):
+    """The newest commit whose diff adds or removes name, from local history only, or None.
+
+    -S is fixed-string; the name is glued to the option so it can never be read as another option.
+    """
+    code, out = repo.run_git(["log", "-n", "1", "--format=%h%x09%as%x09%s", "-S" + name, "--", "."], cwd=root,
+                               timeout=HISTORY_TIMEOUT)
+    if code != 0 or not out.strip():
+        return None
+    parts = out.split("\n", 1)[0].split("\t", 2)
+    if len(parts) != 3:
+        return None
+    commit, date, subject = parts
+    return {"commit": commit, "date": date, "subject": secrets.mask(subject[:MASK_SPAN])[:120], "hint": HISTORY_HINT}
 
 
 def probe(root, refs, exclude=None, max_refs=40, budget=TIME_BUDGET):
@@ -228,6 +266,7 @@ def probe(root, refs, exclude=None, max_refs=40, budget=TIME_BUDGET):
     The lookups share one time budget, so a huge history cannot push the command past the caller's timeout.
     """
     out = []
+    history_left = MAX_HISTORY
     deadline = time.monotonic() + budget
     for ref in refs[:max_refs]:
         item = dict(ref)
@@ -249,6 +288,12 @@ def probe(root, refs, exclude=None, max_refs=40, budget=TIME_BUDGET):
                     if alt["found"]:
                         alt["note"] = "only the last part (%s) was found" % last
                         item.update(alt)
+            if (item["found"] is False and ref["kind"] == "symbol" and history_left > 0
+                    and len(ref["value"]) >= HISTORY_MIN and time.monotonic() <= deadline):
+                history_left -= 1
+                lead = probe_history(root, ref["value"])
+                if lead:
+                    item["history"] = lead
             item["checked"] = True
         elif ref["kind"] == "route":
             needle = _route_needle(ref["value"])

@@ -116,7 +116,8 @@ class Probe(RepoCase):
 
     @unittest.expectedFailure
     def test_known_miss_renamed_symbol(self):
-        # Known miss: a renamed function is reported missing, not found under its new name.
+        # Known miss: a renamed function is reported missing, not found under its new name (since 0.2.0 it gets a
+        # history lead instead; see test_v020.HistoryLead).
         self.init_repo()
         out = probe.probe(self.project, self.refs(("symbol", "load_config")))
         self.assertTrue(out[0]["found"])

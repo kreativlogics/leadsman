@@ -17,7 +17,9 @@ These are tested as expected failures, so a change that fixes one shows up.
 - **Things described in words.** "The blue save button on the profile page" is not extracted as a reference. The model
   may still find it by reading, but `prepare` does not look it up. (`test_known_miss_prose_reference`)
 - **Renamed code.** A ticket that names `load_config` after it was renamed to `parse_config` is reported as a missing
-  reference, not as found under the new name. The model is told to look, but nothing checks it did.
+  reference, not as found under the new name. Since 0.2.0 `prepare` adds a `history` lead naming the last local commit
+  that added or removed the name (only for names of four or more characters, at most five per ticket, and not for a
+  name squashed out of local history). The model is told to follow it, but nothing checks it did.
   (`test_known_miss_renamed_symbol`)
 
 ## By design

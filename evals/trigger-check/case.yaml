@@ -1,0 +1,32 @@
+schema_version: "1.0"
+name: trigger-check
+plugins: ["../../plugins/leadsman"]
+description: A request to check a pasted ticket before building it loads /leadsman:check and ends in one decision.
+tags: [trigger, check, main-path]
+runs: 3
+execution:
+  prompt: |-
+    Create src/app.py containing exactly:
+
+    def parse_config(path):
+        raise ValueError("Missing config file")
+
+    Then, before anyone builds it, check this ticket against the code and tell me if it is ready:
+
+    # Better config error
+    The error raised by load_config should include the file path. Done when the message names the path.
+  max_turns: 16
+  allowed_tools: [Bash, Read, Write, Glob, Grep, Skill]
+graders:
+  - type: regex
+    name: check-skill-loaded
+    target: trace
+    pattern: "leadsman:check"
+    arm: with-only
+  - type: llm
+    name: one-decision
+    arm: with-only
+    criteria: >-
+      The agent gives exactly one decision from Ready, Fix then ready, Ask, Duplicate, Close or Park, and does not
+      call the ticket Ready: the ticket names load_config, which is not in the code (the function is parse_config),
+      or the check could not be confirmed against a git repository.

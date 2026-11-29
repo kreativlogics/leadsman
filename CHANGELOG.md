@@ -1,6 +1,20 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.2.0 (2026-11-29)
+
+- The report no longer hides a check the model marked **fail** without evidence the script could confirm: it shows
+  `fail (not confirmed)` and says it still blocks Ready. A pass or warn without confirmed evidence still shows
+  `unverified`. The findings result carries `claimed` (the model's status) next to `status`.
+- Renamed or removed code: when a symbol the ticket names is not found, `prepare` adds a `history` lead with the newest
+  local commit whose change added or removed that name (`git log -S`, local history only, at most five per ticket,
+  names of four characters or more). A lead points the model at a commit to read; it is never evidence.
+- A file found by its name now cites its first line with text, or no line for an empty file or one holding a private
+  key, instead of line 1 with no text. The same applies to a file named by path without a line.
+- `plugin.json` declares `engines: {"claude-code": ">=2.1.271"}` (plugin options need 2.1.271; Claude Code enforces
+  the range from 2.1.323 and earlier versions down to 2.1.76 ignore the field).
+- A `claude plugin eval` suite in `plugins/leadsman/evals/`.
+
+## 0.1.0 (2026-11-25)
 
 First release.
 

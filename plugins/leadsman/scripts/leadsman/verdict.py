@@ -18,6 +18,16 @@ CHECKS = ("valid", "reachable", "references", "clear", "testable", "safe", "size
 CODE_CHECKS = ("valid", "reachable", "references")
 TEXT_CHECKS = ("clear", "testable", "safe")
 STATUSES = ("pass", "warn", "fail", "unverified")
+
+# Why a check was downgraded, and what the report says when the model's own status was fail.
+NO_EVIDENCE = "no confirmed file:line evidence"
+NO_REPO = "no git repository, so this was not checked against code"
+NO_QUOTE = "no ticket_quote found in the ticket"
+_UNCONFIRMED_FAIL = {
+    NO_EVIDENCE: "No file:line evidence was confirmed, so this is the model's claim; it still blocks Ready.",
+    NO_REPO: "Not checked against code (no git repository); it still blocks Ready.",
+    NO_QUOTE: "No quote from the ticket was found, so this is the model's claim; it still blocks Ready.",
+}
 DECISIONS = ("ready", "fix", "ask", "duplicate", "close", "park")
 DISPROOF = ("stands", "disproved", "not_run")
 LABELS = {
@@ -207,7 +217,7 @@ def evaluate(findings, ctx, cfg_values, ticket_text=None):
             problems.append("checks.%s.status must be one of %s" % (name, ", ".join(STATUSES)))
             continue
         claimed[name] = status
-        item = {"status": status, "summary": _text(raw.get("summary"), 600),
+        item = {"status": status, "claimed": status, "summary": _text(raw.get("summary"), 600),
                 "reason": _text(raw.get("reason"), 600), "evidence": [], "downgraded": None}
         evidence = raw.get("evidence") or []
         if not isinstance(evidence, list):
@@ -224,14 +234,14 @@ def evaluate(findings, ctx, cfg_values, ticket_text=None):
             # Under evidence "all" a text check rests on the ticket's own words; a code line does not stand in.
             if not _has_ticket_quote(raw, ticket_text):
                 item["status"] = "unverified"
-                item["downgraded"] = "no ticket_quote found in the ticket"
+                item["downgraded"] = NO_QUOTE
         elif status in ("pass", "fail", "warn") and needs_evidence:
             if not root and not (name in TEXT_CHECKS and _has_ticket_quote(raw, ticket_text)):
                 item["status"] = "unverified"
-                item["downgraded"] = "no git repository, so this was not checked against code"
+                item["downgraded"] = NO_REPO
             elif not item["evidence"] and not (name in TEXT_CHECKS and _has_ticket_quote(raw, ticket_text)):
                 item["status"] = "unverified"
-                item["downgraded"] = "no confirmed file:line evidence"
+                item["downgraded"] = NO_EVIDENCE
         if status == "unverified" and not item["reason"] and not item["downgraded"]:
             problems.append("checks.%s is unverified but gives no reason" % name)
         checks[name] = item
@@ -428,11 +438,18 @@ def render(result, ctx, findings, overlap_note=None, instruction_lines=None, tic
         c = result["checks"][name]
         ev = ", ".join("`%s:%d`" % (_code(e["file"]), e["line"]) for e in c["evidence"][:6])
         note = c["summary"] or c["reason"]
-        if c["downgraded"]:
+        shown = c["status"]
+        if c["downgraded"] and c.get("claimed") == "fail":
+            # The model's fail still blocks Ready, so the report says so instead of hiding it under "unverified".
+            shown = "fail (not confirmed)"
+            note = "%s%s" % ("%s. " % note.rstrip(".") if note else "", _UNCONFIRMED_FAIL.get(
+                c["downgraded"], "Not confirmed (%s), so this is the model's claim; it still blocks Ready."
+                % c["downgraded"]))
+        elif c["downgraded"]:
             note = "%s (unverified: %s)" % (note, c["downgraded"]) if note else "unverified: %s" % c["downgraded"]
         elif c["status"] == "unverified" and c["reason"] and c["summary"]:
             note = "%s (unverified: %s)" % (c["summary"], c["reason"])
-        out.append("| %s | %s | %s%s |" % (CHECK_TITLES[name], c["status"], _cell(note),
+        out.append("| %s | %s | %s%s |" % (CHECK_TITLES[name], shown, _cell(note),
                                             (" " + ev) if ev else ""))
     out.append("")
     if result["decision"] == "fix":
