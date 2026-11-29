@@ -12,7 +12,8 @@ The check skill has the model write its findings to `work/findings.json` in the 
   "checks": {
     "valid": {"status": "pass", "summary": "still loads every row",
               "evidence": [{"file": "src/reports/export.py", "line": 88, "quote": "rows = query.all()"}]},
-    "reachable": {"status": "pass", "summary": "...", "evidence": [{"file": "...", "line": 1}]},
+    "reachable": {"status": "pass", "summary": "...",
+                  "evidence": [{"file": "...", "line": 1, "quote": "exact text on that line"}]},
     "references": {"status": "fail", "summary": "...", "evidence": []},
     "clear": {"status": "pass", "summary": "...", "ticket_quote": "exact words from the ticket"},
     "testable": {"status": "warn", "summary": "..."},

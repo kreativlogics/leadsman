@@ -329,7 +329,7 @@ def cmd_doctor(args):
         print("     status map: %d statuses mapped" % len(eff.get("status_map")))
     start = time.time()
     sample = "Fix `parse_config` in src/config.py when \"Missing value\" appears."
-    probe.probe(ctx["repo_root"], intake.analyse(sample)["refs"])
+    probe.probe(ctx["repo_root"], intake.analyse(sample)["refs"], history=False)
     line(True, "sample lookup ran in %.0f ms" % ((time.time() - start) * 1000))
     print("leadsman %s: %d problem(s)." % (__version__, problems))
     return 1 if problems else 0

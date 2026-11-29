@@ -7,12 +7,12 @@
   `unverified`. The findings result carries `claimed` (the model's status) next to `status`.
 - Renamed or removed code: when a symbol the ticket names is not found, `prepare` adds a `history` lead with the newest
   local commit whose change added or removed that name (`git log -S`, local history only, at most five per ticket,
-  names of four characters or more). A lead points the model at a commit to read; it is never evidence.
+  names of four characters or more, code-like names first, 10 seconds in all; a lookup that does not finish says so). A lead points the model at a commit to read; it is never evidence.
 - A file found by its name now cites its first line with text, or no line for an empty file or one holding a private
   key, instead of line 1 with no text. The same applies to a file named by path without a line.
 - `plugin.json` declares `engines: {"claude-code": ">=2.1.271"}` (plugin options need 2.1.271; Claude Code enforces
   the range from 2.1.323 and earlier versions down to 2.1.76 ignore the field).
-- A `claude plugin eval` suite in `plugins/leadsman/evals/`.
+- A `claude plugin eval` suite in `evals/` at the repository root.
 
 ## 0.1.0 (2026-11-25)
 

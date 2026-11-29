@@ -20,6 +20,16 @@ TEXT_CHECKS = ("clear", "testable", "safe")
 STATUSES = ("pass", "warn", "fail", "unverified")
 
 # Why a check was downgraded, and what the report says when the model's own status was fail.
+def _sentence(text):
+    """text as a sentence followed by a space: its own end mark kept, a period added only when it has none."""
+    text = (text or "").rstrip()
+    while text.endswith(". ."):
+        text = text[:-2].rstrip()
+    if not text:
+        return ""
+    return text + (" " if text[-1] in ".?!" else ". ")
+
+
 NO_EVIDENCE = "no confirmed file:line evidence"
 NO_REPO = "no git repository, so this was not checked against code"
 NO_QUOTE = "no ticket_quote found in the ticket"
@@ -442,7 +452,7 @@ def render(result, ctx, findings, overlap_note=None, instruction_lines=None, tic
         if c["downgraded"] and c.get("claimed") == "fail":
             # The model's fail still blocks Ready, so the report says so instead of hiding it under "unverified".
             shown = "fail (not confirmed)"
-            note = "%s%s" % ("%s. " % note.rstrip(".") if note else "", _UNCONFIRMED_FAIL.get(
+            note = "%s%s" % (_sentence(note), _UNCONFIRMED_FAIL.get(
                 c["downgraded"], "Not confirmed (%s), so this is the model's claim; it still blocks Ready."
                 % c["downgraded"]))
         elif c["downgraded"]:

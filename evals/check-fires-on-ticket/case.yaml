@@ -1,5 +1,5 @@
 schema_version: "1.0"
-name: trigger-check
+name: check-fires-on-ticket
 plugins: ["../../plugins/leadsman"]
 description: A request to check a pasted ticket before building it loads /leadsman:check and ends in one decision.
 tags: [trigger, check, main-path]
@@ -18,11 +18,10 @@ execution:
   max_turns: 16
   allowed_tools: [Bash, Read, Write, Glob, Grep, Skill]
 graders:
-  - type: regex
+  - type: tool_used
     name: check-skill-loaded
-    target: trace
-    pattern: "leadsman:check"
-    arm: with-only
+    tool: Skill
+    input_match: "leadsman:check"
   - type: llm
     name: one-decision
     arm: with-only

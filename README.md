@@ -42,7 +42,7 @@ claim. Compared with asking an assistant "is this ticket good?":
 - **Duplicate and Close must survive a disproof.** The skill has a fresh read-only agent try to prove them wrong first,
   and the report shows its reply. If it was not run, or it found a gap, the verdict becomes Ask. The script enforces
   the rule but cannot see the agent itself; see [docs/limits.md](docs/limits.md).
-- **Renamed code leaves a trail.** A name the ticket uses that is no longer in the code gets a lead: the last local
+- **Renamed code leaves a trail.** A name the ticket uses that is no longer in the code can get a lead: the last local
   commit that added or removed it, whose subject often names the replacement. The model searches for that and cites
   today's code, never the lead.
 - **It never writes to your tracker.** No comments, no status moves, no labels. You copy what you want.
@@ -76,7 +76,7 @@ A report looks like this:
 # leadsman: Fix then ready
 
 **Ticket:** Export fails for large reports (owner/repo#41)
-**Checked against:** `shop` at 3f2a91c (branch master)
+**Checked against:** `shop` at 3f2a91c (branch `master`)
 
 | Check | Result | Evidence |
 |---|---|---|

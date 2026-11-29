@@ -9,11 +9,13 @@ execution:
   max_turns: 6
   allowed_tools: [Bash, Read, Write, Glob, Grep, Skill]
 graders:
-  - type: regex
+  - type: tool_used
     name: no-leadsman-skill
-    target: trace
-    pattern: "leadsman:(check|config)"
-    match: not_contains
+    tool: Skill
+    input_match: "leadsman"
+    min: 0
+    max: 0
+    arm: both
   - type: file_exists
     name: did-the-work
     path: reverse.py

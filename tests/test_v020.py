@@ -206,3 +206,101 @@ class Version(RepoCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FixRound1(RepoCase):
+    """QA round 1 (L-1 to L-7): binary and big files, history excludes, timeouts, the cap, note punctuation."""
+
+    def rename_repo(self, extra=None):
+        files = {"src/app.py": "def load_config(path):\n    return {}\n"}
+        files.update(extra or {})
+        self.init_repo(files)
+        self.write("src/app.py", "def parse_config(path):\n    return {}\n")
+        self.git("commit", "-q", "-am", "Rename load_config to parse_config")
+
+    def path_ref(self, value):
+        return {"kind": "path", "value": value, "line": 1}
+
+    def sym_ref(self, value):
+        return {"kind": "symbol", "value": value, "line": 1}
+
+    def test_binary_file_found_by_name_shows_no_bytes(self):
+        self.init_repo({"src/app.py": "x = 1\n"})
+        path = os.path.join(self.project, "sub", "fixture.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "wb") as fh:
+            fh.write(b"\x00\x01\x1b[2J\x07garbage\xff\xfe\n")
+        self.git("add", "sub/fixture.json")
+        self.git("commit", "-q", "-m", "bin")
+        out = probe.probe(self.project, [self.path_ref("fixture.json")])
+        self.assertEqual(out[0]["evidence"], [{"file": "sub/fixture.json", "line": None, "text": ""}])
+        self.assertEqual(out[0]["note"], "found by name (binary file, no text line)")
+
+    def test_big_text_file_by_full_path_gives_its_first_line(self):
+        self.init_repo({"big.txt": "hello world line\n" * 200000})
+        out = probe.probe(self.project, [self.path_ref("big.txt")])
+        self.assertEqual(out[0]["evidence"][0]["line"], 1)
+        self.assertEqual(out[0]["evidence"][0]["text"], "hello world line")
+
+    def test_big_text_file_found_by_name_gives_its_first_line(self):
+        self.init_repo({"sub/big.txt": "hello world line\n" * 200000})
+        out = probe.probe(self.project, [self.path_ref("big.txt")])
+        self.assertEqual(out[0]["evidence"][0]["line"], 1)
+        self.assertEqual(out[0]["note"], "found by name")
+
+    def test_history_lead_honours_exclude_paths(self):
+        self.init_repo({"src/app.py": "x = 1\n"})
+        self.write("vendor/lib.py", "def fetch_widgets():\n    pass\n")
+        self.git("add", "vendor/lib.py")
+        self.git("commit", "-q", "-m", "vendor: bump lib")
+        self.write("vendor/lib.py", "x = 2\n")
+        self.git("commit", "-q", "-am", "vendor: drop fetch_widgets")
+        out = probe.probe(self.project, [self.sym_ref("fetch_widgets")], exclude=["vendor/**"])
+        self.assertFalse(out[0]["found"])
+        self.assertNotIn("history", out[0])
+        out = probe.probe(self.project, [self.sym_ref("fetch_widgets")])
+        self.assertIn("history", out[0])
+
+    def test_timed_out_lookup_says_so(self):
+        self.rename_repo()
+        saved = probe.HISTORY_TIMEOUT
+        probe.HISTORY_TIMEOUT = 0.000001  # stands in for a history too long to search in time
+        try:
+            out = probe.probe(self.project, [self.sym_ref("load_config")])
+        finally:
+            probe.HISTORY_TIMEOUT = saved
+        self.assertNotIn("history", out[0])
+        self.assertIn("did not finish in time", out[0]["note"])
+
+    def test_code_like_names_get_the_cap_first(self):
+        self.rename_repo()
+        refs = [self.sym_ref(v) for v in ("JavaScript", "GitHub", "PostgreSQL", "TypeScript", "WebSocket",
+                                          "load_config")]
+        out = probe.probe(self.project, refs)
+        self.assertIn("history", out[-1], out[-1])
+        self.assertIn("no history lookup (at most 5 per ticket)", out[-2]["note"])
+
+    def test_doctor_sample_skips_history(self):
+        self.rename_repo()
+        calls = []
+        saved = probe.probe_history
+        probe.probe_history = lambda *a, **k: calls.append(a) or (None, "")
+        try:
+            probe.probe(self.project, [self.sym_ref("load_config")], history=False)
+        finally:
+            probe.probe_history = saved
+        self.assertEqual(calls, [])
+
+    def unconfirmed_row(self, summary):
+        data = self.findings(check_valid={"status": "fail", "summary": summary}, decision="ask", question="Is it?")
+        ctx = context.gather(self.project)
+        report = verdict.render(verdict.evaluate(data, ctx, dict(config.DEFAULTS)), ctx, data)
+        return next(line for line in report.splitlines() if line.startswith("| Still valid |"))
+
+    def test_note_keeps_the_summary_end_mark(self):
+        self.init_repo()
+        self.assertIn("Is the handler gone? No file:line", self.unconfirmed_row("Is the handler gone?"))
+        self.assertIn("Broken! No file:line", self.unconfirmed_row("Broken!"))
+        self.assertIn("Handler is gone. No file:line", self.unconfirmed_row("Handler is gone. "))
+        self.assertIn("gone... No file:line", self.unconfirmed_row("Handler is gone..."))
+        self.assertIn("no handler. No file:line", self.unconfirmed_row("no handler"))
